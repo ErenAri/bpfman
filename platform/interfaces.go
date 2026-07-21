@@ -672,3 +672,28 @@ type ProgramValidator interface {
 	// the object file. Returns an error listing missing programs.
 	ValidatePrograms(objectPath string, programNames []string) error
 }
+
+// PreLoadValidator answers whether an object can actually load on the
+// running kernel, before bpfman attempts the load itself.
+//
+// ProgramValidator asks a structural question — do these program names
+// exist in this object. This asks a kernel question: will the verifier
+// accept it here. The two failures are unrelated. An object can name
+// every program correctly and still be rejected because the kernel lacks
+// a helper, a map type, or a BTF relocation target, and those rejections
+// surface as a bare EINVAL from the loader with the reason buried in the
+// verifier log.
+//
+// Implementations are expected to be cheap and side-effect free: they may
+// load a program to ask the verifier, but must not leave it attached or
+// pinned. bpfman treats a non-nil error as a refusal to load and returns
+// it to the caller unchanged, so the implementation owns the diagnostic
+// quality of the message.
+//
+// Optional: a Manager with no PreLoadValidator configured skips the check
+// entirely, which is the default. See Manager.WithPreLoadValidator.
+type PreLoadValidator interface {
+	// ValidateBeforeLoad reports whether objectPath is loadable on the
+	// running kernel. A nil error means load may proceed.
+	ValidateBeforeLoad(ctx context.Context, objectPath string) error
+}

@@ -977,3 +977,62 @@ func TestLoad_EmptyProgramsRejectedBeforePull(t *testing.T) {
 	assert.Contains(t, err.Error(), "no programs specified")
 	assert.Empty(t, puller.Pulls(), "an empty program list must be rejected before any image pull")
 }
+
+// fakePreLoadValidator records the objects it was asked about and refuses
+// them when refuseErr is set.
+type fakePreLoadValidator struct {
+	refuseErr error
+	seen      []string
+}
+
+func (v *fakePreLoadValidator) ValidateBeforeLoad(_ context.Context, objectPath string) error {
+	v.seen = append(v.seen, objectPath)
+	return v.refuseErr
+}
+
+func TestLoad_PreLoadValidatorRefusalBlocksLoad(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	validator := newFakeValidator()
+	f := newTestFixtureWithValidator(t, validator)
+	objPath := f.BytecodeFile("object.o")
+	validator.SetPrograms(objPath, []fakeProgramInfo{
+		{Name: "prog_a", SectionName: "xdp", Type: bpfman.ProgramTypeXDP},
+	})
+
+	refusal := errors.New("ring buffer map type unsupported on this kernel")
+	gate := &fakePreLoadValidator{refuseErr: refusal}
+	f.Manager.WithPreLoadValidator(gate)
+
+	programs, err := f.Manager.Load(ctx, manager.LoadSource{FilePath: objPath}, validator.specsFor(objPath), manager.LoadOpts{})
+	require.Error(t, err, "a pre-load refusal must fail the load")
+	require.ErrorIs(t, err, refusal, "the validator's error must reach the caller unwrapped in meaning")
+	assert.Empty(t, programs, "no program should be returned when the load is refused")
+	assert.Equal(t, []string{objPath}, gate.seen, "the validator should be asked about the resolved object exactly once")
+
+	// The refusal happens before any kernel mutation, so nothing is left over.
+	f.AssertCleanState()
+}
+
+func TestLoad_NoPreLoadValidatorIsANoOp(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	validator := newFakeValidator()
+	f := newTestFixtureWithValidator(t, validator)
+	objPath := f.BytecodeFile("object.o")
+	validator.SetPrograms(objPath, []fakeProgramInfo{
+		{Name: "prog_a", SectionName: "xdp", Type: bpfman.ProgramTypeXDP},
+	})
+
+	// Default Manager: no validator configured, load proceeds as before.
+	programs, err := f.LoadDirect(ctx, manager.LoadSource{FilePath: objPath}, validator.specsFor(objPath), manager.LoadOpts{})
+	require.NoError(t, err)
+	require.Len(t, programs, 1)
+
+	for _, prog := range programs {
+		require.NoError(t, f.Unload(ctx, prog.Record.ProgramID))
+	}
+	f.AssertCleanState()
+}

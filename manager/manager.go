@@ -33,7 +33,20 @@ type Manager struct {
 	executor         action.Executor
 	programValidator platform.ProgramValidator
 	imagePuller      platform.ImagePuller // optional, nil if not configured
+	preLoadValidator platform.PreLoadValidator
 	logger           *slog.Logger
+}
+
+// WithPreLoadValidator attaches an optional pre-load compatibility check and
+// returns the Manager, so it can be chained onto New. When set, Load asks it
+// whether the resolved object can load on the running kernel and refuses the
+// load if it cannot, before taking any lock or touching the kernel.
+//
+// Nil disables the check, which is the default: a Manager built by New has no
+// pre-load validator and behaves exactly as before.
+func (m *Manager) WithPreLoadValidator(v platform.PreLoadValidator) *Manager {
+	m.preLoadValidator = v
+	return m
 }
 
 // New creates a new Manager with all required dependencies.

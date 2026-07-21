@@ -264,6 +264,19 @@ func (m *Manager) Load(ctx context.Context, source LoadSource, programs []Progra
 		return nil, err
 	}
 
+	// Ask the optional pre-load validator whether this object can load on
+	// the running kernel at all. Placed after the program names resolve, so
+	// a misnamed program still reports its own specific error, and before
+	// any lock or kernel mutation, so a refusal costs nothing and leaves
+	// nothing behind. Without a validator configured this is a no-op.
+	if m.preLoadValidator != nil {
+		if err := m.preLoadValidator.ValidateBeforeLoad(ctx, objectPath); err != nil {
+			m.logger.Warn("pre-load validation refused the object",
+				"object", objectPath, "error", err)
+			return nil, fmt.Errorf("pre-load validation: %w", err)
+		}
+	}
+
 	specs, err := buildLoadSpecs(objectPath, programs, opts, pulled)
 	if err != nil {
 		return nil, fmt.Errorf("build load specs: %w", err)
